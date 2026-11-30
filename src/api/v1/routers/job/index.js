@@ -26,6 +26,7 @@ router.post(
   controller.create_job
 );
 
+//contractor latest jobs list
 router.get(
   "/list",
   verify_token,

@@ -295,15 +295,56 @@ class UserController {
   get_profile = async (req, res, next) => {
     try {
       const { user } = req.user;
-
       const { db_user } = await service.get_user_profile({ id: user.id });
-
       const response = responses.ok_response(db_user, "Profile fetched successfully.");
       return res.status(response.status.code).json(response);
     } catch (error) {
       next(error);
     }
   };
+
+  // get_profile_by_id = async (req, res, next) => {
+  //   try {
+  //     const { userId } = req.params;
+  //     const { db_user } = await service.get_user_profile({ id: userId });
+
+  //     // Fetch reviews for this contractor (if they are a CONTRACTOR)
+  //     let reviews = [];
+  //     let avg_rating = null;
+  //     if (db_user?.user_type === "CONTRACTOR") {
+  //       reviews = await service.get_contractor_reviews({ contractor_id: userId });
+  //       if (reviews.length > 0) {
+  //         const total = reviews.reduce((sum, r) => sum + r.rating, 0);
+  //         avg_rating = parseFloat((total / reviews.length).toFixed(1));
+  //       }
+  //     }
+
+  //     const response = responses.ok_response(
+  //       { ...db_user, reviews, avg_rating, total_reviews: reviews.length },
+  //       "Profile fetched successfully."
+  //     );
+  //     return res.status(response.status.code).json(response);
+  //   } catch (error) {
+  //     next(error);
+  //   }
+  // };
+
+
+get_profile_by_id = async (req, res, next) => {
+  try {
+    const { userId } = req.params;
+    const { db_user } = await service.get_user_profile({ id: userId });
+
+    const response = responses.ok_response(
+      db_user,
+      "Profile fetched successfully."
+    );
+
+    return res.status(response.status.code).json(response);
+  } catch (error) {
+    next(error);
+  }
+};
 
   update_profile = async (req, res, next) => {
     try {

@@ -739,48 +739,120 @@ class UserService {
   };
 
   //Get User Profile
-  get_user_profile = async ({ id }) => {
-    const db_user = await prisma.users.findFirst({
-      where: {
-        id,
-      },
-      include: {
-        user_details: true,
-        user_secrets: { select: { password: true } },
-        identity_verification: {
-          select: {
-            verification_status: true,
-            rejection_reason: true,
-            reviewed_by: true,
-            reviewed_at: true,
-            created_at: true,
-            updated_at: true,
-          },
+  // get_user_profile = async ({ id }) => {
+  //   const db_user = await prisma.users.findFirst({
+  //     where: {
+  //       id,
+  //     },
+  //     include: {
+  //       user_details: true,
+  //       user_secrets: { select: { password: true } },
+  //       identity_verification: {
+  //         select: {
+  //           verification_status: true,
+  //           rejection_reason: true,
+  //           reviewed_by: true,
+  //           reviewed_at: true,
+  //           created_at: true,
+  //           updated_at: true,
+  //         },
+  //       },
+  //       contractor_profile: {
+  //         include: {
+  //           contractor_experiences: true,
+  //           contractor_documents: true,
+  //           contractor_portfolios: true,
+  //           contractor_services: true,
+  //           contractor_service_areas: true,
+  //         },
+  //       },
+  //     },
+  //   });
+
+  //   if (!db_user) {
+  //     throw responses.not_found_response("User not Valid.");
+  //   }
+
+  //   // Derive has_password — true if a hashed password exists, false for social-only accounts
+  //   const has_password = !!db_user.user_secrets?.password;
+
+  //   // Remove user_secrets from the response (never expose password hash to client)
+  //   const { user_secrets, social_account_token, ...safe_user } = db_user;
+
+  //   return { db_user: { ...safe_user, has_password } };
+  // };
+
+
+get_user_profile = async ({ id }) => {
+  const db_user = await prisma.users.findFirst({
+    where: {
+      id,
+    },
+    include: {
+      user_details: true,
+      user_secrets: {
+        select: {
+          password: true,
         },
-        contractor_profile: {
-          include: {
-            contractor_experiences: true,
-            contractor_documents: true,
-            contractor_portfolios: true,
-            contractor_services: true,
-            contractor_service_areas: true,
-          },
+      },
+      identity_verification: {
+        select: {
+          verification_status: true,
+          rejection_reason: true,
+          reviewed_by: true,
+          reviewed_at: true,
+          created_at: true,
+          updated_at: true,
         },
       },
+      contractor_profile: {
+        include: {
+          contractor_experiences: true,
+          contractor_documents: true,
+          contractor_portfolios: true,
+          contractor_services: true,
+          contractor_service_areas: true,
+        },
+      },
+    },
+  });
+
+  if (!db_user) {
+    throw responses.not_found_response("User not Valid.");
+  }
+
+  // Derive has_password
+  const has_password = !!db_user.user_secrets?.password;
+
+  // Remove sensitive fields
+  const { user_secrets, social_account_token, ...safe_user } = db_user;
+
+  // Fetch contractor reviews
+  let reviews = [];
+  let avg_rating = null;
+
+  if (db_user.user_type === "CONTRACTOR") {
+    reviews = await this.get_contractor_reviews({
+      contractor_id: id,
     });
 
-    if (!db_user) {
-      throw responses.not_found_response("User not Valid.");
+    if (reviews.length > 0) {
+      const total = reviews.reduce((sum, r) => sum + r.rating, 0);
+      avg_rating = parseFloat((total / reviews.length).toFixed(1));
     }
+  }
 
-    // Derive has_password — true if a hashed password exists, false for social-only accounts
-    const has_password = !!db_user.user_secrets?.password;
-
-    // Remove user_secrets from the response (never expose password hash to client)
-    const { user_secrets, social_account_token, ...safe_user } = db_user;
-
-    return { db_user: { ...safe_user, has_password } };
+  return {
+    db_user: {
+      ...safe_user,
+      has_password,
+      reviews,
+      avg_rating,
+      total_reviews: reviews.length,
+    },
   };
+};
+
 
   //Edit User Profile
   edit_profile = async ({ id, data }) => {
@@ -1445,6 +1517,31 @@ class UserService {
     data: verification,
   };
   }
+
+  // Get all reviews received by a contractor with reviewer details
+  get_contractor_reviews = async ({ contractor_id }) => {
+    return await prisma.review.findMany({
+      where: { contractor_id },
+      orderBy: { created_at: "desc" },
+      include: {
+        reviewer: {
+          select: {
+            id: true,
+            user_details: {
+              select: {
+                first_name: true,
+                last_name: true,
+                profile_picture: true,
+              },
+            },
+          },
+        },
+        job: {
+          select: { id: true, title: true },
+        },
+      },
+    });
+  };
 }
 
 module.exports = UserService;

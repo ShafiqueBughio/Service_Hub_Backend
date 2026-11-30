@@ -285,11 +285,17 @@ class JobService {
             contractor: {
               select: {
                 id: true,
+                identity_verification: {
+                  select: {
+                    verification_status: true,
+                  },
+                },
                 user_details: {
                   select: {
                     first_name: true,
                     last_name: true,
                     profile_picture: true,
+                    location: true
                   },
                 },
               },
@@ -298,6 +304,24 @@ class JobService {
         },
       },
     });
+
+    //transofrm jobs by adding verification_status inside user_details
+    jobs = jobs.map((job) => ({
+  ...job,
+  accepted_bid: job.accepted_bid
+    ? {
+        ...job.accepted_bid,
+        contractor: {
+          ...job.accepted_bid.contractor,
+          user_details: {
+            ...job.accepted_bid.contractor.user_details,
+            identity_verification:
+              job.accepted_bid.contractor.identity_verification,
+          },
+        },
+      }
+    : null,
+}));
 
     // Hide expired jobs only from Pending tab
     if (tab === "pending") {
@@ -350,25 +374,33 @@ class JobService {
             contractor: {
               select: {
                 id: true,
+                identity_verification: {
+                  select: { verification_status: true },
+                },
                 user_details: {
                   select: {
                     first_name: true,
                     last_name: true,
                     profile_picture: true,
-                    contact_phone: true,
+                    location: true,
                   },
                 },
               },
             },
           },
         },
+        // Review given for this job — null means not reviewed yet
+        review: {
+          select: {
+            id: true,
+            rating: true,
+            review_text: true,
+            created_at: true,
+          },
+        },
         bids: {
-          where: {
-            contractor_id: contractor_id,
-          },
-          orderBy: {
-            created_at: "desc",
-          },
+          where: { contractor_id: contractor_id },
+          orderBy: { created_at: "desc" },
           take: 1,
           include: {
             contractor: {
@@ -389,6 +421,7 @@ class JobService {
         _count: { select: { bids: true } },
       },
     });
+
     if (!job) {
       throw responses.not_found_response("Job not found.");
     }
@@ -483,7 +516,15 @@ class JobService {
       return jobs.map((j) => ({ ...j, requested_for_you: true }));
     }
 
-    const where = { status: "OPEN", is_cancelled: false };
+    const where = {
+      status: "OPEN",
+      is_cancelled: false,
+      // Show public jobs + invited jobs meant for this specific contractor
+      OR: [
+        { invited_contractor_id: null },
+        ...(contractor_id ? [{ invited_contractor_id: contractor_id }] : []),
+      ],
+    };
     if (search) {
       where.OR = [
         { title: { contains: search } },

@@ -146,6 +146,13 @@ router.get(
   controller.get_profile,
 );
 
+//get_profile_by_id — view another user's profile (e.g. contractor profile page)
+router.get(
+  "/profile/:userId",
+  verify_token,
+  controller.get_profile_by_id,
+); 
+
 //update_profile (works for both USER and CONTRACTOR)
 router.patch(
   "/profile",
