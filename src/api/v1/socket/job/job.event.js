@@ -5,6 +5,7 @@ module.exports = {
   BID_RECEIVED: "bid_received",
   BID_ACCEPTED: "bid_accepted",
   BID_REJECTED: "bid_rejected",
+  AUCTION_ENDED: "auction_ended",
   ROOM_JOINED: "room_joined",
   AUCTION_MEMBERS: "auction_members",
 };

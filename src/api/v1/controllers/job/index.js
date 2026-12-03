@@ -3,6 +3,7 @@
 const JobService = require("@api/v1/services/job");
 const Responses = require("@constants/responses");
 const JobEvents = require("@api/v1/socket/job/job.event");
+const Notifications = require("@api/v1/services/notifications");
 
 const responses = new Responses();
 const service = new JobService();
@@ -301,6 +302,29 @@ create_bid = async (req, res, next) => {
       if (io) {
         const roomName = `job-room-${jobId}`;
         io.to(roomName).emit(JobEvents.BID_ACCEPTED, acceptedBid);
+        // Live auction ended: room is now closed for new bids
+        io.to(roomName).emit(JobEvents.AUCTION_ENDED, {
+          jobId,
+          accepted_bid_id: bidId,
+          accepted_contractor_id: acceptedBid.contractor_id,
+        });
+      }
+
+      // Notify the accepted contractor
+      try {
+        await Notifications.notification_handler({
+          title: "Bid Accepted",
+          message: `Congratulations! Your bid was accepted for the job.`,
+          recipient_id: acceptedBid.contractor_id,
+          metadata: {
+            type: "BID_ACCEPTED",
+            job_id: jobId,
+            bid_id: bidId,
+          },
+          screen_name: "MyBids",
+        });
+      } catch (notifErr) {
+        console.error("Accept notification failed:", notifErr.message);
       }
       const response = responses.ok_response(
         acceptedBid,
@@ -326,7 +350,30 @@ create_bid = async (req, res, next) => {
       const io = globalThis.io;
       if (io) {
         const roomName = `job-room-${jobId}`;
-        io.to(roomName).emit(JobEvents.BID_REJECTED, { bidId, jobId, reject_reason: updated.reject_reason });
+        // Emit full bid (with contractor_id) so the affected contractor's UI can react
+        io.to(roomName).emit(JobEvents.BID_REJECTED, {
+          bidId,
+          jobId,
+          contractor_id: updated.contractor_id,
+          reject_reason: updated.reject_reason,
+        });
+      }
+
+      // Notify the rejected contractor (saved to DB + real-time socket + FCM)
+      try {
+        await Notifications.notification_handler({
+          title: "Bid Rejected",
+          message: `Your bid was rejected. Reason: ${updated.reject_reason || "Not specified"}`,
+          recipient_id: updated.contractor_id,
+          metadata: {
+            type: "BID_REJECTED",
+            job_id: jobId,
+            bid_id: bidId,
+          },
+          screen_name: "MyBids",
+        });
+      } catch (notifErr) {
+        console.error("Reject notification failed:", notifErr.message);
       }
       const response = responses.ok_response(
         updated,

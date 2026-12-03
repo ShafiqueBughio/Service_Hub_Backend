@@ -64,9 +64,20 @@ class JobService {
             first_name: true,
             last_name: true,
             location: true,
+            address:true,
             profile_picture: true,
           },
         },
+        identity_verification: {
+        select: {
+          verification_status: true,
+          // rejection_reason: true,
+          // reviewed_by: true,
+          // reviewed_at: true,
+          // created_at: true,
+          // updated_at: true,
+        },
+      }
       },
     },
   });
