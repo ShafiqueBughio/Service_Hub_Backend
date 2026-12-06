@@ -232,4 +232,25 @@ class JobSchema {
   });
 }
 
+// ── Service Request schemas ──────────────────────────────────────────────────
+const jobIdParam = Joi.object({ jobId: Joi.string().uuid().required() });
+
+Object.assign(JobSchema.prototype, {
+  accept_service_request_schema: Joi.object({
+    query: Joi.object({}),
+    params: jobIdParam,
+    body: Joi.object({
+      quote_price: Joi.number().min(0).optional(),
+      timeline_estimate: Joi.string().trim().max(255).optional(),
+    }),
+  }),
+  reject_service_request_schema: Joi.object({
+    query: Joi.object({}),
+    params: jobIdParam,
+    body: Joi.object({
+      reason: Joi.string().trim().max(500).optional(),
+    }),
+  }),
+});
+
 module.exports = JobSchema;

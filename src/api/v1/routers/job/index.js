@@ -100,6 +100,21 @@ router.post(
   controller.reject_bid
 );
 
+// ── Service Request (contractor accept/reject an invited job) ────────────────
+router.post(
+  "/:jobId/service-request/accept",
+  verify_token,
+  validate_request(validations.accept_service_request_schema),
+  controller.accept_service_request
+);
+
+router.post(
+  "/:jobId/service-request/reject",
+  verify_token,
+  validate_request(validations.reject_service_request_schema),
+  controller.reject_service_request
+);
+
 router.patch(
   "/:jobId/mark-completed",
   verify_token,

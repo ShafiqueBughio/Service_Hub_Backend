@@ -470,6 +470,75 @@ create_bid = async (req, res, next) => {
       next(error);
     }
   };
+
+  // ── Service Request: Contractor accepts the invited job ──────────────────
+  accept_service_request = async (req, res, next) => {
+    try {
+      const { jobId } = req.params;
+      const { user } = req.user;
+      const { quote_price, timeline_estimate } = req.body || {};
+
+      const result = await service.accept_service_request({
+        jobId,
+        contractor_id: user.id,
+        quote_price,
+        timeline_estimate,
+      });
+
+      // Notify the user (job owner) that contractor accepted
+      try {
+        await Notifications.notification_handler({
+          title: "Service Request Accepted",
+          message: "A contractor has accepted your service request. Your job is now active.",
+          recipient_id: result.user_id,
+          metadata: { type: "SERVICE_REQUEST_ACCEPTED", job_id: jobId },
+          screen_name: "Projects",
+        });
+      } catch (notifErr) {
+        console.error("Service-request accept notification failed:", notifErr.message);
+      }
+
+      const response = responses.ok_response(result, "Service request accepted. Job is now active.");
+      return res.status(response.status.code).json(response);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  // ── Service Request: Contractor rejects (cancels) the invited job ────────
+  reject_service_request = async (req, res, next) => {
+    try {
+      const { jobId } = req.params;
+      const { user } = req.user;
+      const { reason } = req.body || {};
+
+      const result = await service.reject_service_request({
+        jobId,
+        contractor_id: user.id,
+        reason,
+      });
+
+      // Notify the user (job owner) that the service request was rejected
+      try {
+        await Notifications.notification_handler({
+          title: "Service Request Rejected",
+          message: reason
+            ? `Your service request was rejected. Reason: ${reason}`
+            : "Your service request was rejected by the contractor.",
+          recipient_id: result.user_id,
+          metadata: { type: "SERVICE_REQUEST_REJECTED", job_id: jobId },
+          screen_name: "Projects",
+        });
+      } catch (notifErr) {
+        console.error("Service-request reject notification failed:", notifErr.message);
+      }
+
+      const response = responses.ok_response(result, "Service request rejected.");
+      return res.status(response.status.code).json(response);
+    } catch (error) {
+      next(error);
+    }
+  };
 }
 
 module.exports = JobController;

@@ -427,9 +427,61 @@ class JobService {
     }
     const { bids, ...jobData } = job;
 
+    // If contractor is viewing a completed job, check if the user has sent a
+    // new service request (OPEN job with invited_contractor_id = this contractor)
+    let pending_service_request = null;
+    if (contractor_id && contractor_id !== job.user_id && job.is_completed) {
+      pending_service_request = await prisma.job.findFirst({
+        where: {
+          invited_contractor_id: contractor_id,
+          user_id: job.user_id,
+          status: "OPEN",
+          is_cancelled: false,
+        },
+        orderBy: { created_at: "desc" },
+        include: {
+          user: {
+            select: {
+              id: true,
+              user_details: {
+                select: { first_name: true, last_name: true, profile_picture: true },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    // If the caller is the job owner (user), check for a service request they sent
+    // to the accepted contractor for this completed job
+    let user_service_request = null;
+    if (job.is_completed && job.user_id === contractor_id && job.accepted_bid?.contractor_id) {
+      // Find the most recent service request job (OPEN or cancelled) from this user to this contractor
+      user_service_request = await prisma.job.findFirst({
+        where: {
+          user_id: job.user_id,
+          invited_contractor_id: job.accepted_bid.contractor_id,
+        },
+        orderBy: { created_at: "desc" },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          min_budget: true,
+          max_budget: true,
+          timeline: true,
+          status: true,
+          is_cancelled: true,
+          created_at: true,
+        },
+      });
+    }
+
     return {
       ...jobData,
       my_bid: bids?.[0] || null,
+      ...(pending_service_request ? { pending_service_request } : {}),
+      ...(user_service_request ? { user_service_request } : {}),
     };
   };
 
@@ -567,6 +619,57 @@ class JobService {
       },
     });
     return jobs;
+  };
+
+  // --- Service Request: Contractor accepts the invited job directly ---
+  // Creates a bid at the agreed price, then accepts it → job goes ACTIVE
+  accept_service_request = async ({ jobId, contractor_id, quote_price, timeline_estimate }) => {
+    const job = await prisma.job.findFirst({
+      where: { id: jobId, invited_contractor_id: contractor_id, status: "OPEN", is_cancelled: false },
+    });
+    if (!job) throw responses.not_found_response("Service request job not found.");
+
+    // Create or update the contractor's bid
+    const existing = await prisma.bid.findFirst({ where: { job_id: jobId, contractor_id, status: "PENDING" } });
+    const bidData = {
+      quote_price: Number(quote_price ?? job.min_budget),
+      timeline_estimate: timeline_estimate || null,
+    };
+    let bid;
+    if (existing) {
+      bid = await prisma.bid.update({ where: { id: existing.id }, data: bidData });
+    } else {
+      bid = await prisma.bid.create({ data: { job_id: jobId, contractor_id, ...bidData } });
+    }
+
+    // Accept the bid and close the job (same as normal accept_bid)
+    await prisma.$transaction([
+      prisma.bid.updateMany({ where: { job_id: jobId }, data: { status: "REJECTED" } }),
+      prisma.bid.update({ where: { id: bid.id }, data: { status: "ACCEPTED" } }),
+      prisma.job.update({ where: { id: jobId }, data: { status: "CLOSED", accepted_bid_id: bid.id } }),
+    ]);
+
+    return await prisma.job.findUnique({ where: { id: jobId }, select: { id: true, user_id: true } });
+  };
+
+  // --- Service Request: Contractor rejects (cancels) the invited job ---
+  reject_service_request = async ({ jobId, contractor_id, reason }) => {
+    const job = await prisma.job.findFirst({
+      where: { id: jobId, invited_contractor_id: contractor_id, status: "OPEN", is_cancelled: false },
+      include: { user: { select: { id: true } } },
+    });
+    if (!job) throw responses.not_found_response("Service request job not found.");
+
+    await prisma.job.update({
+      where: { id: jobId },
+      data: {
+        is_cancelled: true,
+        // Store rejection reason in provider_preferences as a simple note (no schema change needed)
+        ...(reason ? { provider_preferences: [reason] } : {}),
+      },
+    });
+
+    return { job_id: jobId, user_id: job.user_id, reason };
   };
 
   // --- BID ---
@@ -831,6 +934,51 @@ class JobService {
         });
       }
       // Sort by created_at desc so recent (invited + bids) upar
+      bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+
+    // Active tab: service-request jobs accepted via accept_service_request (bid exists but
+    // job_type may differ from the current type navigator → add them without jobFilter)
+    if (tab === "active" && Object.keys(jobFilter).length) {
+      const existingJobIds = new Set(bids.map((b) => b.job_id));
+      const invitedActiveBids = await prisma.bid.findMany({
+        where: {
+          contractor_id,
+          status: "ACCEPTED",
+          job: {
+            invited_contractor_id: contractor_id,
+            status: "CLOSED",
+            is_completed: false,
+            is_cancelled: false,
+          },
+        },
+        orderBy: { created_at: "desc" },
+        include: { job: { select: jobSelect } },
+      });
+      for (const bid of invitedActiveBids) {
+        if (!existingJobIds.has(bid.job_id)) bids.push(bid);
+      }
+      bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+
+    // Past tab: service-request completed jobs without jobFilter restriction
+    if (tab === "past" && Object.keys(jobFilter).length) {
+      const existingJobIds = new Set(bids.map((b) => b.job_id));
+      const invitedPastBids = await prisma.bid.findMany({
+        where: {
+          contractor_id,
+          status: "ACCEPTED",
+          job: {
+            invited_contractor_id: contractor_id,
+            is_completed: true,
+          },
+        },
+        orderBy: { created_at: "desc" },
+        include: { job: { select: jobSelect } },
+      });
+      for (const bid of invitedPastBids) {
+        if (!existingJobIds.has(bid.job_id)) bids.push(bid);
+      }
       bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
 
