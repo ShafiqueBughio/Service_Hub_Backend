@@ -904,13 +904,36 @@ class JobService {
     // Pending tab: user ne "Request Service" ki ho (invited_contractor_id) lekin contractor ne abhi bid nahi lagayi – wo bhi list me lao
     if (tab === "pending") {
       const jobIdsWithBid = bids.map((b) => b.job_id);
+
+      // Find user_ids who have already completed a job with this contractor.
+      // Invited jobs from these users are "Request Service" (after completion) —
+      // those should NOT appear in pending bids, only in the contractor's completed job popup.
+      const completedJobsWithContractor = await prisma.job.findMany({
+        where: {
+          is_completed: true,
+          accepted_bid: { contractor_id },
+        },
+        select: { user_id: true },
+      });
+      const usersWithCompletedJob = new Set(
+        completedJobsWithContractor.map((j) => j.user_id)
+      );
+
       const invitedWhere = {
         invited_contractor_id: contractor_id,
         status: "OPEN",
         is_cancelled: false,
+        // Exclude service-request jobs from users who already completed a job with this contractor
+        NOT: usersWithCompletedJob.size > 0
+          ? { user_id: { in: [...usersWithCompletedJob] } }
+          : undefined,
         ...jobFilter,
         ...(jobIdsWithBid.length > 0 ? { id: { notIn: jobIdsWithBid } } : {}),
       };
+
+      // Remove NOT key if no completed users (Prisma doesn't accept NOT: undefined)
+      if (!usersWithCompletedJob.size) delete invitedWhere.NOT;
+
       const invitedJobs = await prisma.job.findMany({
         where: invitedWhere,
         orderBy: { created_at: "desc" },
@@ -961,7 +984,8 @@ class JobService {
       bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
 
-    // Past tab: service-request completed jobs without jobFilter restriction
+    // Past tab: service-request completed jobs without jobFilter restriction on type
+    // — but DO apply jobFilter so a REGULAR job only shows under REGULAR, not under LIVE
     if (tab === "past" && Object.keys(jobFilter).length) {
       const existingJobIds = new Set(bids.map((b) => b.job_id));
       const invitedPastBids = await prisma.bid.findMany({
@@ -971,6 +995,7 @@ class JobService {
           job: {
             invited_contractor_id: contractor_id,
             is_completed: true,
+            ...jobFilter,
           },
         },
         orderBy: { created_at: "desc" },
@@ -979,6 +1004,25 @@ class JobService {
       for (const bid of invitedPastBids) {
         if (!existingJobIds.has(bid.job_id)) bids.push(bid);
       }
+      bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    }
+
+    // Past tab: deduplicate by job_id — if a job has both a REJECTED and an ACCEPTED bid
+    // (contractor was rejected, bid again, then accepted), keep only the ACCEPTED one.
+    if (tab === "past") {
+      const jobBidMap = new Map();
+      for (const bid of bids) {
+        const existing = jobBidMap.get(bid.job_id);
+        if (!existing) {
+          jobBidMap.set(bid.job_id, bid);
+        } else {
+          // ACCEPTED takes priority over REJECTED
+          if (bid.status === "ACCEPTED" && existing.status !== "ACCEPTED") {
+            jobBidMap.set(bid.job_id, bid);
+          }
+        }
+      }
+      bids.splice(0, bids.length, ...jobBidMap.values());
       bids.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     }
 
